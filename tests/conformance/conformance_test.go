@@ -58,15 +58,13 @@ func TestConformance(t *testing.T) {
 
 			// Verify subtypes for system and result messages.
 			if tc.ExpectSubtype != "" {
-				switch m := msg.(type) {
-				case *claude.SystemMessage:
-					if m.Subtype != tc.ExpectSubtype {
-						t.Errorf("subtype = %q, want %q", m.Subtype, tc.ExpectSubtype)
-					}
-				case *claude.ResultMessage:
-					if string(m.Subtype) != tc.ExpectSubtype {
-						t.Errorf("subtype = %q, want %q", m.Subtype, tc.ExpectSubtype)
-					}
+				var raw struct {
+					Subtype string `json:"subtype"`
+				}
+				b, _ := json.Marshal(msg)
+				_ = json.Unmarshal(b, &raw)
+				if raw.Subtype != tc.ExpectSubtype {
+					t.Errorf("subtype = %q, want %q", raw.Subtype, tc.ExpectSubtype)
 				}
 			}
 		})
