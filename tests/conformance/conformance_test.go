@@ -58,15 +58,25 @@ func TestConformance(t *testing.T) {
 
 			// Verify subtypes for system and result messages.
 			if tc.ExpectSubtype != "" {
+				subtype := ""
 				switch m := msg.(type) {
 				case *claude.SystemMessage:
-					if m.Subtype != tc.ExpectSubtype {
-						t.Errorf("subtype = %q, want %q", m.Subtype, tc.ExpectSubtype)
-					}
+					subtype = m.Subtype
+				case *claude.TaskStartedMessage:
+					subtype = m.Subtype
+				case *claude.TaskProgressMessage:
+					subtype = m.Subtype
+				case *claude.TaskNotificationMessage:
+					subtype = m.Subtype
+				case *claude.HookEventMessage:
+					subtype = m.Subtype
+				case *claude.MirrorErrorMessage:
+					subtype = m.Subtype
 				case *claude.ResultMessage:
-					if string(m.Subtype) != tc.ExpectSubtype {
-						t.Errorf("subtype = %q, want %q", m.Subtype, tc.ExpectSubtype)
-					}
+					subtype = string(m.Subtype)
+				}
+				if subtype != "" && subtype != tc.ExpectSubtype {
+					t.Errorf("subtype = %q, want %q", subtype, tc.ExpectSubtype)
 				}
 			}
 		})
