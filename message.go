@@ -79,6 +79,10 @@ type SystemMessage struct {
 	LastToolName    string     `json:"last_tool_name,omitempty"`
 	TaskUsage       *TaskUsage `json:"usage,omitempty"`
 
+	// Hook subtype additional fields (hook_started).
+	ToolName  string         `json:"tool_name,omitempty"`
+	ToolInput map[string]any `json:"tool_input,omitempty"`
+
 	// FilesPersisted subtype fields.
 	Files     []PersistedFile      `json:"files,omitempty"`
 	Failed    []PersistedFileFail  `json:"failed,omitempty"`
@@ -110,6 +114,24 @@ type TaskNotificationMessage struct {
 }
 
 func (m *TaskNotificationMessage) messageType() MessageType { return MessageTypeSystem }
+
+// HookEventMessage is emitted when include_hook_events is enabled.
+// Subtype is "hook_started" when a hook begins executing, "hook_response" when it completes.
+type HookEventMessage struct {
+	SystemMessage
+}
+
+func (m *HookEventMessage) messageType() MessageType { return MessageTypeSystem }
+
+// MirrorErrorMessage is emitted when a SessionStore.append call fails.
+// SDK-synthesized; not emitted by the CLI subprocess.
+type MirrorErrorMessage struct {
+	SystemMessage
+	Key   json.RawMessage `json:"key,omitempty"`
+	Error string          `json:"error,omitempty"`
+}
+
+func (m *MirrorErrorMessage) messageType() MessageType { return MessageTypeSystem }
 
 // CompactMetadata is attached to compact_boundary system messages.
 type CompactMetadata struct {
@@ -153,10 +175,12 @@ type AssistantMessage struct {
 	UUID      string      `json:"uuid,omitempty"`
 	SessionID string      `json:"session_id,omitempty"`
 	Message   struct {
-		Role    string          `json:"role"`
-		Content []ContentBlock  `json:"content"`
-		Model   string          `json:"model,omitempty"`
-		Usage   json.RawMessage `json:"usage,omitempty"`
+		Role       string          `json:"role"`
+		Content    []ContentBlock  `json:"content"`
+		Model      string          `json:"model,omitempty"`
+		ID         string          `json:"id,omitempty"`
+		StopReason string          `json:"stop_reason,omitempty"`
+		Usage      json.RawMessage `json:"usage,omitempty"`
 	} `json:"message"`
 	ParentToolUseID *string `json:"parent_tool_use_id,omitempty"`
 	// Error is the error type string (e.g. "authentication_failed", "rate_limit", "unknown").
@@ -181,6 +205,13 @@ type UserMessage struct {
 
 func (m *UserMessage) messageType() MessageType { return MessageTypeUser }
 
+// DeferredToolUse carries a tool call deferred by a PreToolUse hook returning "defer".
+type DeferredToolUse struct {
+	ID    string         `json:"id"`
+	Name  string         `json:"name"`
+	Input map[string]any `json:"input"`
+}
+
 // ResultMessage marks the end of a turn.
 type ResultMessage struct {
 	Type                     MessageType      `json:"type"`
@@ -199,6 +230,9 @@ type ResultMessage struct {
 	PermissionDenials        []PermissionDenial `json:"permission_denials,omitempty"`
 	StructuredOutput         json.RawMessage  `json:"structured_output,omitempty"`
 	Errors                   []string         `json:"errors,omitempty"`
+	DeferredToolUse          *DeferredToolUse `json:"deferred_tool_use,omitempty"`
+	// APIErrorStatus is the HTTP status code of the failing API call when is_error is true.
+	APIErrorStatus           *int             `json:"api_error_status,omitempty"`
 
 	// Legacy fields (flat token counts for backward compat).
 	CostUSD                  float64 `json:"cost_usd,omitempty"`
@@ -329,8 +363,12 @@ func ParseMessage(line []byte) (Message, error) {
 		if err := json.Unmarshal(line, &m); err != nil {
 			return nil, &ParseError{Line: string(line), Err: err}
 		}
-		// Dispatch task subtypes to dedicated types (matching Python SDK).
+		// Dispatch subtypes to dedicated types (matching Python SDK).
 		switch m.Subtype {
+		case "hook_started", "hook_response":
+			return &HookEventMessage{SystemMessage: m}, nil
+		case "mirror_error":
+			return &MirrorErrorMessage{SystemMessage: m}, nil
 		case "task_started":
 			return &TaskStartedMessage{SystemMessage: m}, nil
 		case "task_progress":
