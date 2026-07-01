@@ -68,16 +68,21 @@ type SystemMessage struct {
 	ExitCode  *int   `json:"exit_code,omitempty"`
 	Outcome   string `json:"outcome,omitempty"` // success, error, canceled
 
-	// Task subtype fields (task_started, task_progress, task_notification).
-	TaskID          string     `json:"task_id,omitempty"`
-	ToolUseID       string     `json:"tool_use_id,omitempty"`
-	Description     string     `json:"description,omitempty"`
-	TaskType        string     `json:"task_type,omitempty"` // local_bash, local_agent, remote_agent
-	TaskStatus      string     `json:"task_status,omitempty"`
-	OutputFile      string     `json:"output_file,omitempty"`
-	Summary         string     `json:"summary,omitempty"`
-	LastToolName    string     `json:"last_tool_name,omitempty"`
-	TaskUsage       *TaskUsage `json:"usage,omitempty"`
+	// Task subtype fields (task_started, task_progress, task_notification, task_updated).
+	TaskID          string          `json:"task_id,omitempty"`
+	ToolUseID       string          `json:"tool_use_id,omitempty"`
+	Description     string          `json:"description,omitempty"`
+	TaskType        string          `json:"task_type,omitempty"` // local_bash, local_agent, remote_agent
+	TaskStatus      string          `json:"task_status,omitempty"`
+	OutputFile      string          `json:"output_file,omitempty"`
+	Summary         string          `json:"summary,omitempty"`
+	LastToolName    string          `json:"last_tool_name,omitempty"`
+	TaskUsage       *TaskUsage      `json:"usage,omitempty"`
+	Patch           json.RawMessage `json:"patch,omitempty"` // task_updated patch fields
+
+	// Hook subtype tool context (hook_started with PreToolUse/PermissionRequest events).
+	ToolName  string          `json:"tool_name,omitempty"`
+	ToolInput json.RawMessage `json:"tool_input,omitempty"`
 
 	// FilesPersisted subtype fields.
 	Files     []PersistedFile      `json:"files,omitempty"`
@@ -110,6 +115,53 @@ type TaskNotificationMessage struct {
 }
 
 func (m *TaskNotificationMessage) messageType() MessageType { return MessageTypeSystem }
+
+// TaskUpdatedStatus is the status value carried inside a task_updated patch.
+type TaskUpdatedStatus string
+
+const (
+	TaskUpdatedStatusPending   TaskUpdatedStatus = "pending"
+	TaskUpdatedStatusRunning   TaskUpdatedStatus = "running"
+	TaskUpdatedStatusPaused    TaskUpdatedStatus = "paused"
+	TaskUpdatedStatusCompleted TaskUpdatedStatus = "completed"
+	TaskUpdatedStatusFailed    TaskUpdatedStatus = "failed"
+	TaskUpdatedStatusKilled    TaskUpdatedStatus = "killed"
+)
+
+// TerminalTaskStatuses is the set of task statuses that mean the task has finished.
+// Spans both lifecycle vocabularies: task_notification uses "stopped" while
+// task_updated uses the raw "killed". Consumers should treat either message the same way.
+var TerminalTaskStatuses = map[TaskUpdatedStatus]bool{
+	TaskUpdatedStatusCompleted:           true,
+	TaskUpdatedStatusFailed:              true,
+	"stopped":                            true,
+	TaskUpdatedStatusKilled:              true,
+}
+
+// TaskUpdatedMessage is emitted when a background task's state changes.
+// Parsed from system messages with subtype "task_updated".
+// The Patch field carries the changed fields (e.g. status, end_time).
+type TaskUpdatedMessage struct {
+	SystemMessage
+}
+
+func (m *TaskUpdatedMessage) messageType() MessageType { return MessageTypeSystem }
+
+// HookEventMessage is emitted when include_hook_events is enabled.
+// Parsed from system messages with subtype "hook_started" or "hook_response".
+type HookEventMessage struct {
+	SystemMessage
+}
+
+func (m *HookEventMessage) messageType() MessageType { return MessageTypeSystem }
+
+// MirrorErrorMessage is emitted by the SDK when a SessionStore.append call fails.
+// Parsed from system messages with subtype "mirror_error".
+type MirrorErrorMessage struct {
+	SystemMessage
+}
+
+func (m *MirrorErrorMessage) messageType() MessageType { return MessageTypeSystem }
 
 // CompactMetadata is attached to compact_boundary system messages.
 type CompactMetadata struct {
@@ -153,10 +205,12 @@ type AssistantMessage struct {
 	UUID      string      `json:"uuid,omitempty"`
 	SessionID string      `json:"session_id,omitempty"`
 	Message   struct {
-		Role    string          `json:"role"`
-		Content []ContentBlock  `json:"content"`
-		Model   string          `json:"model,omitempty"`
-		Usage   json.RawMessage `json:"usage,omitempty"`
+		Role       string          `json:"role"`
+		Content    []ContentBlock  `json:"content"`
+		Model      string          `json:"model,omitempty"`
+		ID         string          `json:"id,omitempty"`
+		StopReason string          `json:"stop_reason,omitempty"`
+		Usage      json.RawMessage `json:"usage,omitempty"`
 	} `json:"message"`
 	ParentToolUseID *string `json:"parent_tool_use_id,omitempty"`
 	// Error is the error type string (e.g. "authentication_failed", "rate_limit", "unknown").
@@ -181,24 +235,34 @@ type UserMessage struct {
 
 func (m *UserMessage) messageType() MessageType { return MessageTypeUser }
 
+// DeferredToolUse is a tool call deferred by a PreToolUse hook returning "defer".
+type DeferredToolUse struct {
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input"`
+}
+
 // ResultMessage marks the end of a turn.
 type ResultMessage struct {
-	Type                     MessageType      `json:"type"`
-	Subtype                  ResultSubtype    `json:"subtype"`
-	UUID                     string           `json:"uuid,omitempty"`
-	SessionID                string           `json:"session_id,omitempty"`
-	Result                   string           `json:"result,omitempty"`
-	IsError                  bool             `json:"is_error"`
-	StopReason               *string          `json:"stop_reason"`
-	TotalCostUSD             float64          `json:"total_cost_usd,omitempty"`
-	DurationMS               float64          `json:"duration_ms,omitempty"`
-	DurationAPIMS            float64          `json:"duration_api_ms,omitempty"`
-	NumTurns                 int              `json:"num_turns,omitempty"`
-	Usage                    *Usage           `json:"usage,omitempty"`
+	Type                     MessageType        `json:"type"`
+	Subtype                  ResultSubtype      `json:"subtype"`
+	UUID                     string             `json:"uuid,omitempty"`
+	SessionID                string             `json:"session_id,omitempty"`
+	Result                   string             `json:"result,omitempty"`
+	IsError                  bool               `json:"is_error"`
+	StopReason               *string            `json:"stop_reason"`
+	TotalCostUSD             float64            `json:"total_cost_usd,omitempty"`
+	DurationMS               float64            `json:"duration_ms,omitempty"`
+	DurationAPIMS            float64            `json:"duration_api_ms,omitempty"`
+	NumTurns                 int                `json:"num_turns,omitempty"`
+	Usage                    *Usage             `json:"usage,omitempty"`
 	ModelUsage               map[string]ModelUsage `json:"modelUsage,omitempty"`
 	PermissionDenials        []PermissionDenial `json:"permission_denials,omitempty"`
-	StructuredOutput         json.RawMessage  `json:"structured_output,omitempty"`
-	Errors                   []string         `json:"errors,omitempty"`
+	StructuredOutput         json.RawMessage    `json:"structured_output,omitempty"`
+	Errors                   []string           `json:"errors,omitempty"`
+	DeferredToolUse          *DeferredToolUse   `json:"deferred_tool_use,omitempty"`
+	// HTTP status code of the failing API call when is_error is true (e.g. 529).
+	APIErrorStatus           int                `json:"api_error_status,omitempty"`
 
 	// Legacy fields (flat token counts for backward compat).
 	CostUSD                  float64 `json:"cost_usd,omitempty"`
@@ -329,7 +393,7 @@ func ParseMessage(line []byte) (Message, error) {
 		if err := json.Unmarshal(line, &m); err != nil {
 			return nil, &ParseError{Line: string(line), Err: err}
 		}
-		// Dispatch task subtypes to dedicated types (matching Python SDK).
+		// Dispatch subtypes to dedicated types (matching Python SDK).
 		switch m.Subtype {
 		case "task_started":
 			return &TaskStartedMessage{SystemMessage: m}, nil
@@ -337,6 +401,12 @@ func ParseMessage(line []byte) (Message, error) {
 			return &TaskProgressMessage{SystemMessage: m}, nil
 		case "task_notification":
 			return &TaskNotificationMessage{SystemMessage: m}, nil
+		case "task_updated":
+			return &TaskUpdatedMessage{SystemMessage: m}, nil
+		case "hook_started", "hook_response":
+			return &HookEventMessage{SystemMessage: m}, nil
+		case "mirror_error":
+			return &MirrorErrorMessage{SystemMessage: m}, nil
 		}
 		return &m, nil
 
