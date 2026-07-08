@@ -111,6 +111,42 @@ type TaskNotificationMessage struct {
 
 func (m *TaskNotificationMessage) messageType() MessageType { return MessageTypeSystem }
 
+// TaskUpdatedMessage is emitted when a background task's state changes.
+// The Patch field carries the changed fields (e.g. status, end_time).
+// Parsed from system messages with subtype "task_updated".
+type TaskUpdatedMessage struct {
+	SystemMessage
+	Patch json.RawMessage `json:"patch,omitempty"`
+}
+
+func (m *TaskUpdatedMessage) messageType() MessageType { return MessageTypeSystem }
+
+// HookEventMessage is emitted when a hook lifecycle event occurs (hook_started or hook_response).
+// Parsed from system messages with subtype "hook_started" or "hook_response".
+type HookEventMessage struct {
+	SystemMessage
+	ToolName  string          `json:"tool_name,omitempty"`
+	ToolInput json.RawMessage `json:"tool_input,omitempty"`
+}
+
+func (m *HookEventMessage) messageType() MessageType { return MessageTypeSystem }
+
+// MirrorErrorMessage is emitted when a session store append fails.
+// Parsed from system messages with subtype "mirror_error".
+type MirrorErrorMessage struct {
+	SystemMessage
+	Key json.RawMessage `json:"key,omitempty"`
+}
+
+func (m *MirrorErrorMessage) messageType() MessageType { return MessageTypeSystem }
+
+// DeferredToolUse is a tool use deferred by a PreToolUse hook returning "defer".
+type DeferredToolUse struct {
+	ID    string          `json:"id"`
+	Name  string          `json:"name"`
+	Input json.RawMessage `json:"input,omitempty"`
+}
+
 // CompactMetadata is attached to compact_boundary system messages.
 type CompactMetadata struct {
 	Trigger   string `json:"trigger"` // manual, auto
@@ -153,10 +189,12 @@ type AssistantMessage struct {
 	UUID      string      `json:"uuid,omitempty"`
 	SessionID string      `json:"session_id,omitempty"`
 	Message   struct {
-		Role    string          `json:"role"`
-		Content []ContentBlock  `json:"content"`
-		Model   string          `json:"model,omitempty"`
-		Usage   json.RawMessage `json:"usage,omitempty"`
+		Role       string          `json:"role"`
+		Content    []ContentBlock  `json:"content"`
+		Model      string          `json:"model,omitempty"`
+		ID         string          `json:"id,omitempty"`
+		StopReason *string         `json:"stop_reason,omitempty"`
+		Usage      json.RawMessage `json:"usage,omitempty"`
 	} `json:"message"`
 	ParentToolUseID *string `json:"parent_tool_use_id,omitempty"`
 	// Error is the error type string (e.g. "authentication_failed", "rate_limit", "unknown").
@@ -199,6 +237,10 @@ type ResultMessage struct {
 	PermissionDenials        []PermissionDenial `json:"permission_denials,omitempty"`
 	StructuredOutput         json.RawMessage  `json:"structured_output,omitempty"`
 	Errors                   []string         `json:"errors,omitempty"`
+
+	DeferredToolUse          *DeferredToolUse `json:"deferred_tool_use,omitempty"`
+	// HTTP status code of the failing API call when is_error is true (e.g. 429, 529).
+	APIErrorStatus           *int             `json:"api_error_status,omitempty"`
 
 	// Legacy fields (flat token counts for backward compat).
 	CostUSD                  float64 `json:"cost_usd,omitempty"`
@@ -329,7 +371,7 @@ func ParseMessage(line []byte) (Message, error) {
 		if err := json.Unmarshal(line, &m); err != nil {
 			return nil, &ParseError{Line: string(line), Err: err}
 		}
-		// Dispatch task subtypes to dedicated types (matching Python SDK).
+		// Dispatch subtypes to dedicated types (matching Python SDK).
 		switch m.Subtype {
 		case "task_started":
 			return &TaskStartedMessage{SystemMessage: m}, nil
@@ -337,6 +379,24 @@ func ParseMessage(line []byte) (Message, error) {
 			return &TaskProgressMessage{SystemMessage: m}, nil
 		case "task_notification":
 			return &TaskNotificationMessage{SystemMessage: m}, nil
+		case "task_updated":
+			var tu TaskUpdatedMessage
+			if err := json.Unmarshal(line, &tu); err != nil {
+				return nil, &ParseError{Line: string(line), Err: err}
+			}
+			return &tu, nil
+		case "hook_started", "hook_response":
+			var he HookEventMessage
+			if err := json.Unmarshal(line, &he); err != nil {
+				return nil, &ParseError{Line: string(line), Err: err}
+			}
+			return &he, nil
+		case "mirror_error":
+			var me MirrorErrorMessage
+			if err := json.Unmarshal(line, &me); err != nil {
+				return nil, &ParseError{Line: string(line), Err: err}
+			}
+			return &me, nil
 		}
 		return &m, nil
 
