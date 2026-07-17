@@ -136,7 +136,7 @@ func BuildArgs(cfg Config) []string {
 	}
 
 	if cfg.Resume != "" {
-		args = append(args, "--resume", cfg.Resume)
+		args = append(args, "--resume="+cfg.Resume)
 	}
 
 	if cfg.ResumeAt != "" {
@@ -144,7 +144,7 @@ func BuildArgs(cfg Config) []string {
 	}
 
 	if cfg.SessionID != "" {
-		args = append(args, "--session-id", cfg.SessionID)
+		args = append(args, "--session-id="+cfg.SessionID)
 	}
 
 	if cfg.ForkSession {

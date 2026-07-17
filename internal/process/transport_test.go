@@ -16,12 +16,17 @@ func containsFlag(args []string, flag string) bool {
 	return false
 }
 
-// flagValue returns the value immediately following the flag in the args slice.
-// Returns ("", false) if the flag is not found or has no following value.
+// flagValue returns the value for a flag in the args slice.
+// Handles both space-separated ("--flag", "value") and = -joined ("--flag=value") forms.
+// Returns ("", false) if the flag is not found.
 func flagValue(args []string, flag string) (string, bool) {
+	prefix := flag + "="
 	for i, a := range args {
 		if a == flag && i+1 < len(args) {
 			return args[i+1], true
+		}
+		if strings.HasPrefix(a, prefix) {
+			return a[len(prefix):], true
 		}
 	}
 	return "", false
@@ -153,9 +158,9 @@ func TestBuildCommandWithOptions(t *testing.T) {
 		"--max-thinking-tokens 8000",
 		"--effort high",
 		"--include-partial-messages",
-		"--resume session-123",
+		"--resume=session-123",
 		"--resume-session-at msg-456",
-		"--session-id sid-789",
+		"--session-id=sid-789",
 		"--fork-session",
 		"--no-session-persistence",
 		"--verbose",
